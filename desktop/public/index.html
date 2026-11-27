@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:*">
+  <title>DropLink</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body class="desktop">
+  <main class="layout">
+    <header class="topbar">
+      <div class="brand-row">
+        <div class="brand-cube" aria-hidden="true">D</div>
+        <div>
+          <div class="eyebrow">LOCAL 3D FILE SHARING</div>
+          <h1>DropLink</h1>
+        </div>
+      </div>
+      <div class="topbar-controls">
+        <button id="toggleMotion" type="button" class="stage-pill">Pause 3D</button>
+        <div class="status"><i></i><span id="hostStatusLabel">Ready on this computer</span></div>
+      </div>
+    </header>
+
+    <section class="stage-card" aria-label="3D device link stage">
+      <canvas id="spatialCanvas" class="stage-canvas"></canvas>
+      <div id="stageFallback" class="stage-fallback" hidden>
+        <div class="fallback-node">This computer</div>
+        <div class="fallback-beam"></div>
+        <div class="fallback-node right">Paired device</div>
+      </div>
+      <div class="stage-hud-top">
+        <div>
+          <p class="eyebrow">LIVE SPATIAL LINK</p>
+          <strong id="stageHeadline">Waiting for nearby phone</strong>
+        </div>
+        <span id="stageSpeedBadge" class="stage-pill">Idle · LAN Ready</span>
+      </div>
+      <div class="stage-hud-bottom">
+        <span>Drag to orbit 3D · Click a phone to select</span>
+        <span id="stageRenderMode">3D WebGL Active</span>
+      </div>
+    </section>
+
+    <div class="columns">
+      <section class="panel share-panel">
+        <div class="section-head">
+          <div>
+            <p class="eyebrow">THIS COMPUTER</p>
+            <h3>Your files</h3>
+          </div>
+          <button id="addFiles" class="button primary">＋ Choose files</button>
+        </div>
+
+        <div class="dropzone-stage">
+          <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop files or click to choose files">
+            <div class="drop-icon">↑</div>
+            <strong>Drop files into the portal</strong>
+            <span>Choose Send to beam to your selected device</span>
+          </div>
+        </div>
+
+        <div id="fileList" class="file-list"></div>
+
+        <div class="section-head received-head">
+          <div>
+            <p class="eyebrow">TRANSFER DECK</p>
+            <h3 id="transferText">Ready when you are</h3>
+          </div>
+        </div>
+        <div id="transferDeck" class="transfer-deck"></div>
+        <p class="muted small">Received files are saved in <span id="downloadPath">Downloads/DropLink</span>.</p>
+      </section>
+
+      <aside class="panel pair-panel">
+        <p class="eyebrow">YOUR DEVICES</p>
+        <h3>Pair a phone</h3>
+        <div class="qr-stage">
+          <div id="qrCard" class="qr-wrap">
+            <img id="qr" alt="DropLink pairing code" hidden>
+            <div id="qrEmpty" class="qr-empty">Starting…</div>
+            <div id="qrPairedBadge" class="qr-badge">Paired!</div>
+          </div>
+        </div>
+        <p class="muted small">Scan once in DropLink Android, or open the browser link on the same Wi-Fi.</p>
+        <div class="address">
+          <code id="address">Finding network…</code>
+          <div class="copy-actions">
+            <button id="copyAddress" class="link-btn" type="button" aria-label="Copy app pairing link">App URI</button>
+            <button id="copyWebUrl" class="link-btn" type="button" aria-label="Copy phone browser URL">Web URL</button>
+          </div>
+        </div>
+
+        <div id="pairedDevices" class="saved-devices"></div>
+        <button id="allowConnection" class="button secondary network-button" type="button">Allow connection through firewall</button>
+
+        <details class="settings">
+          <summary>Settings</summary>
+          <div class="setting-row">
+            <span>
+              <strong>Clipboard sync</strong>
+              <small>Share copied text while both apps are open</small>
+            </span>
+            <input id="clipboardToggle" type="checkbox" switch aria-label="Clipboard sync">
+          </div>
+          <div class="setting-row">
+            <span>
+              <strong>3D graphics</strong>
+              <small>Adjust WebGL particle density and shaders</small>
+            </span>
+            <select id="graphicsSelect" class="graphics-select" aria-label="3D graphics quality">
+              <option value="full">Full 3D</option>
+              <option value="balanced">Balanced</option>
+              <option value="reduced">Minimal</option>
+            </select>
+          </div>
+          <p class="privacy-note">Keep sensitive text out of the shared clipboard.</p>
+        </details>
+      </aside>
+    </div>
+
+    <footer>
+      <span>Same Wi-Fi · Close to tray to stay connected</span>
+      <span id="connectionLabel">Waiting for device</span>
+    </footer>
+  </main>
+
+  <dialog id="transferDialog" class="transfer-dialog">
+    <p class="eyebrow">INCOMING TRANSFER</p>
+    <h3 id="incomingName">File from phone</h3>
+    <p id="incomingDetail" class="muted">Accept this file?</p>
+    <div class="dialog-actions">
+      <button id="declineTransfer" class="button secondary" type="button">Decline</button>
+      <button id="acceptTransfer" class="button primary" type="button">Accept</button>
+    </div>
+  </dialog>
+
+  <script type="module" src="./renderer.js"></script>
+</body>
+</html>

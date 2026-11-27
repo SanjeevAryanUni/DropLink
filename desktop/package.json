@@ -1,0 +1,21 @@
+{
+  "name": "droplink-desktop",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Local file sharing between Fedora and Android with real-time 3D telemetry",
+  "main": "src/main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron .",
+    "sync:vendor": "node scripts/sync-vendor.mjs",
+    "postinstall": "node scripts/sync-vendor.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "electron": "^38.0.0"
+  }
+}

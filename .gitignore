@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.log
+.gradle/
+local.properties
+build/
+.DS_Store
+

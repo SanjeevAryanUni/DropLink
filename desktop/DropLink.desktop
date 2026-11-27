@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=DropLink
+Comment=Private local file sharing with 3D spatial telemetry
+Exec=__DROPLINK_DESKTOP_DIR__/run.sh
+Icon=__DROPLINK_DESKTOP_DIR__/icon.svg
+Terminal=false
+Categories=Network;Utility;
+StartupNotify=true
+X-GNOME-Autostart-enabled=true

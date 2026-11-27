@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#101318">
+  <title>DropLink · Phone</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body class="phone">
+  <main class="phone-shell">
+    <header class="phone-header">
+      <div class="brand">D<span>↗</span></div>
+      <span id="connectionLabel" class="phone-connected"><i></i> Connecting…</span>
+    </header>
+
+    <p class="eyebrow">YOUR LOCAL SHARING SPACE</p>
+    <h1>DropLink</h1>
+    <p class="muted">Share files between your phone and computer.</p>
+
+    <div id="phoneBridge" class="phone-bridge" aria-hidden="true">
+      <div class="bridge-node">This Phone</div>
+      <div class="bridge-wire"></div>
+      <div id="bridgeHostLabel" class="bridge-node host">Computer</div>
+    </div>
+
+    <section class="phone-card">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">SEND TO COMPUTER</p>
+          <h2>Choose files</h2>
+        </div>
+        <label class="button primary file-button">
+          ＋ Select files
+          <input id="uploadInput" type="file" multiple>
+        </label>
+      </div>
+      <p class="muted small">Files save to the computer’s DropLink folder.</p>
+      <div id="uploadStatus" class="phone-list"></div>
+    </section>
+
+    <section class="phone-card">
+      <p class="eyebrow">AVAILABLE ON COMPUTER</p>
+      <h2>Shared files</h2>
+      <div id="sharedFiles" class="phone-list">
+        <span class="muted small">Loading files…</span>
+      </div>
+    </section>
+
+    <section class="phone-card clipboard-card">
+      <div>
+        <p class="eyebrow">CLIPBOARD</p>
+        <h2>Text sync</h2>
+        <p id="clipboardState" class="muted small">Clipboard sync is off on the computer.</p>
+      </div>
+      <div class="clip-actions">
+        <button id="sendClipboard" class="button secondary" type="button" disabled>Send copied text</button>
+        <button id="syncClipboard" class="button secondary" type="button" disabled>Copy latest</button>
+      </div>
+    </section>
+
+    <footer>Connected over your local Wi-Fi</footer>
+  </main>
+
+  <dialog id="phoneIncomingDialog" class="transfer-dialog">
+    <p class="eyebrow">INCOMING FROM COMPUTER</p>
+    <h3 id="phoneIncomingName">Shared file</h3>
+    <p id="phoneIncomingDetail" class="muted">Accept and download this file?</p>
+    <div class="dialog-actions">
+      <button id="phoneDeclineTransfer" class="button secondary" type="button">Decline</button>
+      <button id="phoneAcceptTransfer" class="button primary" type="button">Receive</button>
+    </div>
+  </dialog>
+
+  <script type="module" src="./phone.js"></script>
+</body>
+</html>

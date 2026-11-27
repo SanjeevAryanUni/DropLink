@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+APP_HOME=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+
+if [ -z "${JAVA_HOME:-}" ]; then
+  if [ -x /usr/libexec/java_home ]; then
+    JAVA_HOME=$(/usr/libexec/java_home -v 21 2>/dev/null || /usr/libexec/java_home 2>/dev/null || true)
+  fi
+fi
+
+if [ -z "${JAVA_HOME:-}" ] && command -v java >/dev/null 2>&1; then
+  JAVA_BIN=$(command -v java)
+  if command -v readlink >/dev/null 2>&1; then
+    JAVA_REAL=$(readlink -f "$JAVA_BIN" 2>/dev/null || printf '%s' "$JAVA_BIN")
+  else
+    JAVA_REAL="$JAVA_BIN"
+  fi
+  JAVA_HOME=$(dirname "$(dirname "$JAVA_REAL")")
+fi
+
+GRADLE_USER_HOME=${GRADLE_USER_HOME:-"$HOME/.gradle"}
+export JAVA_HOME GRADLE_USER_HOME
+exec "${JAVA_HOME:+$JAVA_HOME/bin/}java" -classpath "$APP_HOME/gradle/wrapper/gradle-wrapper.jar" org.gradle.wrapper.GradleWrapperMain "$@"
