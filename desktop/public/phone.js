@@ -45,7 +45,7 @@ function createTransferItem(file) {
   const top = document.createElement('div');
   top.className = 'transfer-top';
   const label = document.createElement('strong');
-  label.textContent = file.name;
+  label.textContent = file.webkitRelativePath || file.name;
   const detail = document.createElement('span');
   detail.textContent = 'Starting…';
   top.append(label, detail);
@@ -110,12 +110,60 @@ async function downloadFile(item, button) {
   }
 }
 
+async function getUploadOffset(transferId) {
+  const res = await fetch(`/api/upload?transferId=${encodeURIComponent(transferId)}`, {
+    method: 'HEAD',
+    headers: authHeaders
+  });
+  return Number(res.headers.get('X-Upload-Offset') || 0);
+}
+
+async function sendUploadChunk(file, transferId, offset, progress, relativePath) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/upload');
+    xhr.setRequestHeader('Authorization', `Bearer ${key}`);
+    xhr.setRequestHeader('X-DropLink-Device-Id', deviceId);
+    xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
+    xhr.setRequestHeader('X-Transfer-Id', transferId);
+    xhr.setRequestHeader('X-Upload-Offset', String(offset));
+    if (relativePath) xhr.setRequestHeader('X-Relative-Path', encodeURIComponent(relativePath));
+
+    xhr.upload.onprogress = (event) => {
+      if (!event.lengthComputable) return;
+      const loaded = offset + event.loaded;
+      const total = file.size || 1;
+      progress.bar.value = Math.min(loaded, total);
+      progress.detail.textContent = `${Math.round((loaded / total) * 100)}% · ${fmtBytes(loaded)} / ${fmtBytes(total)}`;
+    };
+    xhr.onload = () => {
+      let result = {};
+      try { result = JSON.parse(xhr.responseText); } catch {}
+      xhr.status >= 200 && xhr.status < 300
+        ? resolve(result)
+        : reject(Object.assign(new Error(result.error || `Upload failed (${xhr.status})`), { retryable: xhr.status === 409 || xhr.status >= 500 }));
+    };
+    xhr.onerror = () => reject(Object.assign(new Error('Connection interrupted.'), { retryable: true }));
+    xhr.onabort = () => reject(Object.assign(new Error('Transfer canceled.'), { canceled: true }));
+    progress.cancel.onclick = () => xhr.abort();
+    xhr.send(offset > 0 ? file.slice(offset) : file);
+  });
+}
+
 async function uploadFile(file, progress) {
   setBridgeActive(true);
+  const relativePath = file.webkitRelativePath || '';
   const transfer = await api('/api/requests', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ direction: 'upload', name: file.name, size: file.size, deviceId, deviceName })
+    body: JSON.stringify({
+      direction: 'upload',
+      name: file.name,
+      size: file.size,
+      relativePath,
+      deviceId,
+      deviceName
+    })
   });
   progress.detail.textContent = 'Waiting for computer to accept…';
   let decision;
@@ -129,37 +177,22 @@ async function uploadFile(file, progress) {
     throw new Error('The computer declined this file.');
   }
 
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/upload');
-    xhr.setRequestHeader('Authorization', `Bearer ${key}`);
-    xhr.setRequestHeader('X-DropLink-Device-Id', deviceId);
-    xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
-    xhr.setRequestHeader('X-Transfer-Id', transfer.id);
-    xhr.upload.onprogress = (event) => {
-      if (!event.lengthComputable) return;
-      progress.bar.value = event.loaded;
-      progress.detail.textContent = `${Math.round((event.loaded / event.total) * 100)}% · ${fmtBytes(event.loaded)} / ${fmtBytes(event.total)}`;
-    };
-    xhr.onload = () => {
-      setBridgeActive(false);
-      let result = {};
-      try { result = JSON.parse(xhr.responseText); } catch {}
-      xhr.status >= 200 && xhr.status < 300
-        ? resolve(result)
-        : reject(new Error(result.error || `Upload failed (${xhr.status})`));
-    };
-    xhr.onerror = () => {
-      setBridgeActive(false);
-      reject(new Error('Connection interrupted. Keep both devices on the same Wi-Fi.'));
-    };
-    xhr.onabort = () => {
-      setBridgeActive(false);
-      reject(new Error('Transfer canceled.'));
-    };
-    progress.cancel.onclick = () => xhr.abort();
-    xhr.send(file);
-  });
+  let offset = 0;
+  try {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        const res = await sendUploadChunk(file, transfer.id, offset, progress, relativePath);
+        return res;
+      } catch (err) {
+        if (err.canceled || !err.retryable || attempt === 3) throw err;
+        progress.detail.textContent = `Resuming transfer (attempt ${attempt + 2})…`;
+        await new Promise((r) => setTimeout(r, 900));
+        offset = await getUploadOffset(transfer.id);
+      }
+    }
+  } finally {
+    setBridgeActive(false);
+  }
 }
 
 function renderFiles(files = []) {
@@ -189,8 +222,12 @@ function renderFiles(files = []) {
       return row;
     },
     updateNode: (row, item) => {
-      row.querySelector('.phone-file-info strong').textContent = item.name;
-      row.querySelector('.phone-file-info span').textContent = fmtBytes(item.size);
+      row.querySelector('.phone-file-info strong').textContent =
+        item.kind === 'folder' ? `📁 ${item.rawName || item.name}` : item.name;
+      row.querySelector('.phone-file-info span').textContent =
+        item.kind === 'folder'
+          ? `Folder (${item.fileCount || 0} files) · ${fmtBytes(item.size)}`
+          : fmtBytes(item.size);
     }
   });
 }
@@ -222,7 +259,7 @@ function showNextIncoming() {
   dialog.dataset.requestId = req.id;
   dialog.dataset.fileName = req.name;
   $('#phoneIncomingName').textContent = req.name;
-  $('#phoneIncomingDetail').textContent = `${req.deviceName || 'Computer'} wants to send ${fmtBytes(req.size)}. Receive this file?`;
+  $('#phoneIncomingDetail').textContent = `${req.deviceName || 'Computer'} wants to send ${fmtBytes(req.size)}. Receive?`;
   dialog.showModal();
 }
 
@@ -260,9 +297,7 @@ async function ensureRegistered() {
     });
     if (res.host) $('#bridgeHostLabel').textContent = res.host;
     registered = true;
-  } catch {
-    // Retry on next event
-  }
+  } catch {}
 }
 
 function connectStream() {
@@ -275,28 +310,18 @@ function connectStream() {
     for (const req of snap.requests || []) queueIncoming(req);
     void ensureRegistered();
   });
-  es.addEventListener('files:synced', (e) => {
-    const data = JSON.parse(e.data);
-    renderFiles(data.files || []);
-  });
-  es.addEventListener('transfer:created', (e) => {
-    const { request } = JSON.parse(e.data);
-    queueIncoming(request);
-  });
-  es.addEventListener('clipboard:updated', (e) => {
-    updateClipboardUI(JSON.parse(e.data));
-  });
+  es.addEventListener('files:synced', (e) => renderFiles(JSON.parse(e.data).files || []));
+  es.addEventListener('transfer:created', (e) => queueIncoming(JSON.parse(e.data).request));
+  es.addEventListener('clipboard:updated', (e) => updateClipboardUI(JSON.parse(e.data)));
   es.onopen = () => {
     document.body.classList.add('connected');
     $('#connectionLabel').textContent = 'Connected';
   };
-  es.onerror = () => {
-    $('#connectionLabel').textContent = 'Reconnecting…';
-  };
+  es.onerror = () => ($('#connectionLabel').textContent = 'Reconnecting…');
 }
 
-$('#uploadInput').addEventListener('change', async (event) => {
-  for (const file of event.target.files) {
+async function handleSelectedFiles(fileList) {
+  for (const file of fileList) {
     const progress = createTransferItem(file);
     try {
       const result = await uploadFile(file, progress);
@@ -309,6 +334,15 @@ $('#uploadInput').addEventListener('change', async (event) => {
       progress.line.classList.add('failed');
     }
   }
+}
+
+$('#uploadInput').addEventListener('change', async (event) => {
+  await handleSelectedFiles(event.target.files);
+  event.target.value = '';
+});
+
+$('#folderInput').addEventListener('change', async (event) => {
+  await handleSelectedFiles(event.target.files);
   event.target.value = '';
 });
 

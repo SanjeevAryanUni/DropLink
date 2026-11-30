@@ -17,6 +17,8 @@ const state = {
   apiBase: '',
   files: new Map(),
   devices: [],
+  pairedPeers: [],
+  nearbyPeers: [],
   transfers: new Map(),
   selectedDeviceId: '',
   clipboardEnabled: false,
@@ -26,7 +28,8 @@ const state = {
   motionPaused: false,
   pendingPrompt: new Set(),
   promptQueue: [],
-  knownDeviceIds: new Set()
+  knownDeviceIds: new Set(),
+  pendingPinTarget: null
 };
 
 let stage = null;
@@ -76,7 +79,7 @@ function renderFiles() {
   const empty = document.createElement('p');
   empty.className = 'muted small empty-list';
   empty.dataset.emptyState = '1';
-  empty.textContent = 'Choose or drop a file to start. It stays here until you remove it.';
+  empty.textContent = 'Choose or drop files or folders to start.';
 
   reconcileKeyedList(list, items, {
     getKey: (item) => item.id,
@@ -85,7 +88,8 @@ function renderFiles() {
     createNode: (item) => {
       const row = document.createElement('div');
       row.className = 'file-row';
-      const cat = fileCategory(item.name);
+      const isFolder = item.kind === 'folder';
+      const cat = isFolder ? { label: 'DIR', glyph: '📁' } : fileCategory(item.name);
       const glyph = document.createElement('div');
       glyph.className = 'file-glyph';
       glyph.textContent = cat.glyph;
@@ -122,20 +126,36 @@ function renderFiles() {
     },
     updateNode: (row, item) => {
       const meta = row.querySelector('.file-meta');
-      meta.querySelector('strong').textContent = item.name;
-      meta.querySelector('span').textContent = `${item.direction === 'received' ? 'Received from phone' : 'Ready to send'} · ${fmtBytes(item.size)}`;
+      meta.querySelector('strong').textContent = item.rawName || item.name;
+      if (item.kind === 'folder') {
+        meta.querySelector('span').textContent = `Folder (${item.fileCount || 0} files) · Streams as .zip · ${fmtBytes(item.size)}`;
+      } else {
+        meta.querySelector('span').textContent = `${item.direction === 'received' ? 'Received' : 'Ready to send'} · ${fmtBytes(item.size)}`;
+      }
     }
   });
 }
 
+function combinedTargets() {
+  const peerTargets = state.pairedPeers.map((p) => ({
+    id: p.id,
+    name: `${p.host} (PC)`,
+    kind: 'desktop',
+    lastSeen: new Date().toISOString(),
+    isPeer: true
+  }));
+  return [...state.devices, ...peerTargets];
+}
+
 function renderDevices() {
+  const targets = combinedTargets();
   const box = $('#pairedDevices');
   const empty = document.createElement('p');
   empty.className = 'muted small';
   empty.dataset.emptyState = '1';
-  empty.textContent = 'No phone saved yet';
+  empty.textContent = 'No phone or PC paired yet';
 
-  reconcileKeyedList(box, state.devices, {
+  reconcileKeyedList(box, targets, {
     getKey: (d) => d.id,
     transitionPrefix: 'dev',
     emptyNode: empty,
@@ -153,12 +173,11 @@ function renderDevices() {
       return row;
     },
     updateNode: (row, device) => {
-      const online = Date.now() - Date.parse(device.lastSeen || 0) < 12_000;
+      const online = device.isPeer || Date.now() - Date.parse(device.lastSeen || 0) < 12_000;
       const selected = device.id === state.selectedDeviceId;
-      const dot = row.querySelector('i');
-      dot.classList.toggle('offline', !online);
+      row.querySelector('i').classList.toggle('offline', !online);
       row.querySelector('strong').textContent = device.name;
-      row.querySelector('span').textContent = online ? 'Connected' : 'Saved';
+      row.querySelector('span').textContent = device.isPeer ? 'Paired PC' : online ? 'Connected' : 'Saved';
       const btn = row.querySelector('.device-select');
       btn.textContent = selected ? 'Selected' : 'Use';
       btn.setAttribute('aria-pressed', String(selected));
@@ -166,21 +185,63 @@ function renderDevices() {
     }
   });
 
-  const onlineDevice = state.devices.find((d) => Date.now() - Date.parse(d.lastSeen || 0) < 12_000);
-  const selectedDevice = state.devices.find((d) => d.id === state.selectedDeviceId) || state.devices[0];
+  const onlineDevice = targets.find((d) => d.isPeer || Date.now() - Date.parse(d.lastSeen || 0) < 12_000);
+  const selectedDevice = targets.find((d) => d.id === state.selectedDeviceId) || targets[0];
   $('#connectionLabel').textContent = onlineDevice
     ? `${onlineDevice.name} · Connected`
-    : state.devices.length
+    : targets.length
       ? 'Saved device · Offline'
-      : 'Waiting for phone';
+      : 'Waiting for device';
   $('#connectionLabel').classList.toggle('connected', Boolean(onlineDevice));
   $('#stageHeadline').textContent = onlineDevice
     ? `Linked to ${selectedDevice?.name || onlineDevice.name}`
-    : state.devices.length
-      ? `${state.devices.length} saved device${state.devices.length > 1 ? 's' : ''}`
-      : 'Waiting for nearby phone';
+    : targets.length
+      ? `${targets.length} saved device${targets.length > 1 ? 's' : ''}`
+      : 'Waiting for nearby device';
 
-  stage?.syncDevices(state.devices, state.selectedDeviceId);
+  stage?.syncDevices(targets, state.selectedDeviceId);
+}
+
+function renderNearbyPeers() {
+  const box = $('#nearbyPeers');
+  const empty = document.createElement('p');
+  empty.className = 'muted small';
+  empty.dataset.emptyState = '1';
+  empty.textContent = 'Searching Wi-Fi for DropLink computers…';
+
+  reconcileKeyedList(box, state.nearbyPeers, {
+    getKey: (p) => p.id,
+    transitionPrefix: 'peer',
+    emptyNode: empty,
+    createNode: (peer) => {
+      const row = document.createElement('div');
+      row.className = 'saved-device';
+      const dot = document.createElement('i');
+      const name = document.createElement('strong');
+      const addr = document.createElement('span');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'device-select';
+      btn.textContent = 'Pair';
+      btn.addEventListener('click', () => openPinPairDialog(peer));
+      row.append(dot, name, addr, btn);
+      return row;
+    },
+    updateNode: (row, peer) => {
+      row.querySelector('strong').textContent = peer.host;
+      row.querySelector('span').textContent = `${peer.address}:${peer.port}`;
+    }
+  });
+}
+
+function openPinPairDialog(peer) {
+  state.pendingPinTarget = peer;
+  $('#pinPeerName').textContent = `Pair with ${peer.host}`;
+  $('#pinPeerHost').textContent = `${peer.address}:${peer.port} · Enter its 6-digit pairing code`;
+  $('#pinInput').value = '';
+  $('#pinError').textContent = '';
+  $('#pinPairDialog').showModal();
+  $('#pinInput').focus();
 }
 
 function renderTransfers() {
@@ -224,10 +285,12 @@ function renderTransfers() {
       bar.value = item.status === 'complete' ? size : bytes;
       if (item.status === 'transferring') {
         detail.textContent = `${pct}% · ${fmtBytes(item.speedBps || 0)}/s`;
+      } else if (item.status === 'paused') {
+        detail.textContent = `Paused at ${pct}% · Resumable`;
       } else if (item.status === 'pending') {
         detail.textContent = 'Awaiting approval';
       } else if (item.status === 'complete') {
-        detail.textContent = `Complete · ${fmtBytes(item.size)}`;
+        detail.textContent = `Complete · ${fmtBytes(item.size || bytes)}`;
       } else if (item.status === 'declined') {
         detail.textContent = 'Declined';
       } else if (item.status === 'failed') {
@@ -256,8 +319,8 @@ function renderTransfers() {
     stage?.setTransfer({ status: 'pending', direction: pending.direction });
   } else {
     $('#stageSpeedBadge').textContent = state.devices.some((d) => Date.now() - Date.parse(d.lastSeen || 0) < 12_000)
-      ? 'Connected · Ready'
-      : 'Idle · LAN Ready';
+      ? 'Connected · TLS Ready'
+      : 'Idle · TLS Ready';
     stage?.setTransfer({ status: 'idle' });
   }
 }
@@ -279,8 +342,9 @@ function showNextIncoming() {
   const dialog = $('#transferDialog');
   if (document.visibilityState !== 'visible' || dialog.open || !state.promptQueue.length) return;
   const request = state.promptQueue.shift();
-  $('#incomingName').textContent = request.name;
-  $('#incomingDetail').textContent = `${request.deviceName} wants to send ${fmtBytes(request.size)}. Accept this file?`;
+  const display = request.relativePath || request.name;
+  $('#incomingName').textContent = display;
+  $('#incomingDetail').textContent = `${request.deviceName} wants to send ${fmtBytes(request.size)}. Accept this transfer?`;
   dialog.dataset.requestId = request.id;
   dialog.showModal();
 }
@@ -298,7 +362,7 @@ async function decide(action) {
     state.transfers.set(updated.id, updated);
     renderTransfers();
     if (action === 'declined') stage?.triggerError();
-    $('#transferText').textContent = action === 'accepted' ? 'Accepted · receiving file…' : 'Transfer declined';
+    $('#transferText').textContent = action === 'accepted' ? 'Accepted · receiving…' : 'Transfer declined';
   } catch (error) {
     $('#transferText').textContent = error.message;
   }
@@ -308,15 +372,25 @@ async function decide(action) {
 }
 
 async function sendFile(item, button, rowEl) {
-  if (!state.pairUrl || !state.devices.length) {
-    $('#transferText').textContent = 'Pair your phone once before sending';
+  const targets = combinedTargets();
+  if (!state.pairUrl || !targets.length) {
+    $('#transferText').textContent = 'Pair a phone or computer first';
     return;
   }
   button.disabled = true;
   button.textContent = 'Waiting';
   launchTransferChip(rowEl, $('#spatialCanvas'), '↗');
+
+  const target = targets.find((d) => d.id === state.selectedDeviceId) || targets[0];
   try {
-    const target = state.devices.find((device) => device.id === state.selectedDeviceId) || state.devices[0];
+    if (target.isPeer) {
+      await window.dropLink.sendItemToPeer({ peerId: target.id, itemId: item.id });
+      stage?.triggerComplete('download');
+      button.textContent = 'Sent';
+      setTimeout(() => { button.disabled = false; button.textContent = 'Send'; }, 1200);
+      return;
+    }
+
     const request = await api('/api/requests', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -332,10 +406,7 @@ async function sendFile(item, button, rowEl) {
     state.transfers.set(request.id, request);
     renderTransfers();
     button.textContent = 'Sent request';
-    setTimeout(() => {
-      button.disabled = false;
-      button.textContent = 'Send';
-    }, 1200);
+    setTimeout(() => { button.disabled = false; button.textContent = 'Send'; }, 1200);
   } catch (error) {
     $('#transferText').textContent = error.message;
     stage?.triggerError();
@@ -359,8 +430,9 @@ function triggerPairFlip(deviceName) {
 function applySnapshot(snap) {
   state.devices = snap.pairedDevices || [];
   for (const d of state.devices) state.knownDeviceIds.add(d.id);
-  if (!state.devices.some((d) => d.id === state.selectedDeviceId)) {
-    state.selectedDeviceId = state.devices[0]?.id || '';
+  const allTargets = combinedTargets();
+  if (!allTargets.some((d) => d.id === state.selectedDeviceId)) {
+    state.selectedDeviceId = allTargets[0]?.id || '';
   }
 
   state.files.clear();
@@ -392,11 +464,13 @@ function connectEventStream() {
     const isNew = data.isNew || (data.device?.id && !state.knownDeviceIds.has(data.device.id));
     state.devices = data.pairedDevices || state.devices;
     if (data.device?.id) state.knownDeviceIds.add(data.device.id);
-    if (!state.devices.some((d) => d.id === state.selectedDeviceId)) {
-      state.selectedDeviceId = state.devices[0]?.id || '';
-    }
     renderDevices();
     if (isNew && data.device?.name) triggerPairFlip(data.device.name);
+  });
+
+  eventSource.addEventListener('pair:code-rotated', async () => {
+    const pin = await window.dropLink.getPairingCode();
+    if (pin?.code) $('#pinCode').textContent = pin.code;
   });
 
   eventSource.addEventListener('files:synced', (e) => {
@@ -453,15 +527,10 @@ function connectEventStream() {
     }
   });
 
-  eventSource.onerror = () => {
-    $('#hostStatusLabel').textContent = 'Reconnecting stream…';
-  };
-  eventSource.onopen = () => {
-    $('#hostStatusLabel').textContent = 'Ready on this computer';
-  };
+  eventSource.onerror = () => ($('#hostStatusLabel').textContent = 'Reconnecting stream…');
+  eventSource.onopen = () => ($('#hostStatusLabel').textContent = 'Ready on this computer');
 }
 
-// Desktop clipboard watch + presence refresh
 setInterval(async () => {
   if (!state.pairUrl) return;
   try {
@@ -478,12 +547,9 @@ setInterval(async () => {
       }
     }
     if (state.devices.length) renderDevices();
-  } catch {
-    // Ignore transient errors while disconnected
-  }
+  } catch {}
 }, 2000);
 
-// Wire up interactions
 stage = createSpatialStage($('#spatialCanvas'), {
   onSelectDevice: (id) => selectDevice(id),
   onQualityDegrade: (nextMode) => {
@@ -502,10 +568,14 @@ window.dropLink
     state.phoneUrl = info.phoneUrl;
     state.apiBase = info.localUrl;
     state.selectedDeviceId = info.selectedDeviceId || '';
+    state.pairedPeers = info.pairedPeers || [];
+    state.nearbyPeers = info.nearbyPeers || [];
     state.graphicsMode = info.gpuDegraded ? 'reduced' : info.graphicsMode || 'full';
     $('#graphicsSelect').value = state.graphicsMode;
     $('#address').textContent = info.serverUrl ? new URL(info.serverUrl).host : 'No network address found';
     $('#downloadPath').textContent = info.downloadDirectory;
+    $('#tlsBadge').textContent = info.tls ? 'TLS Pinned' : 'LAN HTTP';
+    $('#pinCode').textContent = info.pairingCode?.code || '------';
 
     if (info.qr) {
       $('#qr').src = info.qr;
@@ -516,6 +586,7 @@ window.dropLink
       $('#qrEmpty').textContent = 'No network address found';
     }
 
+    renderNearbyPeers();
     applyMotionPreference();
     connectEventStream();
   })
@@ -530,6 +601,45 @@ window.dropLink.onGraphicsDegraded?.(() => {
   applyMotionPreference();
 });
 
+window.dropLink.onPeersDiscovered?.((peers) => {
+  state.nearbyPeers = peers || [];
+  renderNearbyPeers();
+});
+
+window.dropLink.onPeerProgress?.((prog) => {
+  state.transfers.set(prog.id, prog);
+  renderTransfers();
+});
+
+$('#rotatePin').addEventListener('click', async () => {
+  const rotated = await window.dropLink.rotatePairingCode();
+  if (rotated?.code) $('#pinCode').textContent = rotated.code;
+});
+
+$('#cancelPinPair').addEventListener('click', () => closeTopLayer($('#pinPairDialog')));
+$('#pinPairDialog').addEventListener('cancel', (e) => {
+  e.preventDefault();
+  closeTopLayer($('#pinPairDialog'));
+});
+$('#submitPinPair').addEventListener('click', async () => {
+  const peer = state.pendingPinTarget;
+  const code = $('#pinInput').value.trim();
+  if (!peer || code.length !== 6) {
+    $('#pinError').textContent = 'Enter the 6-digit code shown on the other computer.';
+    return;
+  }
+  try {
+    const paired = await window.dropLink.pairWithPeerPin({ ...peer, code });
+    state.pairedPeers = [...state.pairedPeers.filter((p) => p.id !== paired.id), paired];
+    state.selectedDeviceId = paired.id;
+    renderDevices();
+    triggerPairFlip(paired.host);
+    await closeTopLayer($('#pinPairDialog'));
+  } catch (err) {
+    $('#pinError').textContent = err.message;
+  }
+});
+
 $('#toggleMotion').addEventListener('click', () => {
   state.motionPaused = !state.motionPaused;
   applyMotionPreference();
@@ -542,6 +652,11 @@ $('#graphicsSelect').addEventListener('change', async (e) => {
 
 $('#addFiles').addEventListener('click', async () => {
   for (const item of await window.dropLink.chooseFiles()) state.files.set(item.id, item);
+  renderFiles();
+});
+
+$('#addFolder').addEventListener('click', async () => {
+  for (const item of await window.dropLink.chooseFolder()) state.files.set(item.id, item);
   renderFiles();
 });
 
@@ -614,4 +729,5 @@ window.matchMedia?.('(prefers-reduced-motion: reduce)').addEventListener?.('chan
 
 renderFiles();
 renderDevices();
+renderNearbyPeers();
 renderTransfers();

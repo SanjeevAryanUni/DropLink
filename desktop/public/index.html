@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:*">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self' https://127.0.0.1:* https://localhost:* http://127.0.0.1:* http://localhost:*">
   <title>DropLink</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
@@ -13,11 +13,12 @@
       <div class="brand-row">
         <div class="brand-cube" aria-hidden="true">D</div>
         <div>
-          <div class="eyebrow">LOCAL 3D FILE SHARING</div>
+          <div class="eyebrow">ENCRYPTED LAN 3D SHARING</div>
           <h1>DropLink</h1>
         </div>
       </div>
       <div class="topbar-controls">
+        <span id="tlsBadge" class="stage-pill" title="Certificate SHA-256 pinned">TLS Pinned</span>
         <button id="toggleMotion" type="button" class="stage-pill">Pause 3D</button>
         <div class="status"><i></i><span id="hostStatusLabel">Ready on this computer</span></div>
       </div>
@@ -33,12 +34,12 @@
       <div class="stage-hud-top">
         <div>
           <p class="eyebrow">LIVE SPATIAL LINK</p>
-          <strong id="stageHeadline">Waiting for nearby phone</strong>
+          <strong id="stageHeadline">Waiting for nearby device</strong>
         </div>
-        <span id="stageSpeedBadge" class="stage-pill">Idle · LAN Ready</span>
+        <span id="stageSpeedBadge" class="stage-pill">Idle · TLS Ready</span>
       </div>
       <div class="stage-hud-bottom">
-        <span>Drag to orbit 3D · Click a phone to select</span>
+        <span>Drag to orbit 3D · Click a device node to select</span>
         <span id="stageRenderMode">3D WebGL Active</span>
       </div>
     </section>
@@ -48,16 +49,19 @@
         <div class="section-head">
           <div>
             <p class="eyebrow">THIS COMPUTER</p>
-            <h3>Your files</h3>
+            <h3>Your files &amp; folders</h3>
           </div>
-          <button id="addFiles" class="button primary">＋ Choose files</button>
+          <div class="copy-actions">
+            <button id="addFolder" class="button secondary" type="button">＋ Folder</button>
+            <button id="addFiles" class="button primary" type="button">＋ Choose files</button>
+          </div>
         </div>
 
         <div class="dropzone-stage">
-          <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop files or click to choose files">
+          <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop files or folders, or click to choose files">
             <div class="drop-icon">↑</div>
-            <strong>Drop files into the portal</strong>
-            <span>Choose Send to beam to your selected device</span>
+            <strong>Drop files or folders into the portal</strong>
+            <span>Unlimited size · Resumable · Choose Send to beam to your selected device</span>
           </div>
         </div>
 
@@ -70,12 +74,12 @@
           </div>
         </div>
         <div id="transferDeck" class="transfer-deck"></div>
-        <p class="muted small">Received files are saved in <span id="downloadPath">Downloads/DropLink</span>.</p>
+        <p class="muted small">Received items save to <span id="downloadPath">Downloads/DropLink</span>.</p>
       </section>
 
       <aside class="panel pair-panel">
         <p class="eyebrow">YOUR DEVICES</p>
-        <h3>Pair a phone</h3>
+        <h3>Pair phone or PC</h3>
         <div class="qr-stage">
           <div id="qrCard" class="qr-wrap">
             <img id="qr" alt="DropLink pairing code" hidden>
@@ -83,7 +87,15 @@
             <div id="qrPairedBadge" class="qr-badge">Paired!</div>
           </div>
         </div>
-        <p class="muted small">Scan once in DropLink Android, or open the browser link on the same Wi-Fi.</p>
+
+        <div class="pin-box">
+          <div>
+            <p class="eyebrow">6-DIGIT PAIRING CODE</p>
+            <strong id="pinCode" class="pin-digits">------</strong>
+          </div>
+          <button id="rotatePin" class="link-btn" type="button">New code</button>
+        </div>
+
         <div class="address">
           <code id="address">Finding network…</code>
           <div class="copy-actions">
@@ -93,6 +105,11 @@
         </div>
 
         <div id="pairedDevices" class="saved-devices"></div>
+        <div id="nearbyPeersWrap" class="nearby-wrap">
+          <p class="eyebrow">NEARBY COMPUTERS ON WI-FI</p>
+          <div id="nearbyPeers" class="saved-devices"></div>
+        </div>
+
         <button id="allowConnection" class="button secondary network-button" type="button">Allow connection through firewall</button>
 
         <details class="settings">
@@ -115,24 +132,36 @@
               <option value="reduced">Minimal</option>
             </select>
           </div>
-          <p class="privacy-note">Keep sensitive text out of the shared clipboard.</p>
+          <p class="privacy-note">Pinned TLS encrypts LAN transfers. Keep sensitive text out of shared clipboard.</p>
         </details>
       </aside>
     </div>
 
     <footer>
-      <span>Same Wi-Fi · Close to tray to stay connected</span>
+      <span>Pinned TLS · Unlimited resumable LAN transfers · Close to tray to stay connected</span>
       <span id="connectionLabel">Waiting for device</span>
     </footer>
   </main>
 
   <dialog id="transferDialog" class="transfer-dialog">
     <p class="eyebrow">INCOMING TRANSFER</p>
-    <h3 id="incomingName">File from phone</h3>
-    <p id="incomingDetail" class="muted">Accept this file?</p>
+    <h3 id="incomingName">File from device</h3>
+    <p id="incomingDetail" class="muted">Accept this transfer?</p>
     <div class="dialog-actions">
       <button id="declineTransfer" class="button secondary" type="button">Decline</button>
       <button id="acceptTransfer" class="button primary" type="button">Accept</button>
+    </div>
+  </dialog>
+
+  <dialog id="pinPairDialog" class="transfer-dialog">
+    <p class="eyebrow">PAIR NEARBY COMPUTER</p>
+    <h3 id="pinPeerName">Enter 6-digit code</h3>
+    <p id="pinPeerHost" class="muted small">Ask the other DropLink desktop for its 6-digit pairing code.</p>
+    <input id="pinInput" class="pin-input" type="text" inputmode="numeric" maxlength="6" placeholder="000000" aria-label="6-digit pairing code">
+    <p id="pinError" class="muted small"></p>
+    <div class="dialog-actions">
+      <button id="cancelPinPair" class="button secondary" type="button">Cancel</button>
+      <button id="submitPinPair" class="button primary" type="button">Connect</button>
     </div>
   </dialog>
 

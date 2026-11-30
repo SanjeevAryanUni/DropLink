@@ -14,9 +14,9 @@
       <span id="connectionLabel" class="phone-connected"><i></i> Connecting…</span>
     </header>
 
-    <p class="eyebrow">YOUR LOCAL SHARING SPACE</p>
+    <p class="eyebrow">ENCRYPTED LOCAL SHARING</p>
     <h1>DropLink</h1>
-    <p class="muted">Share files between your phone and computer.</p>
+    <p class="muted">Share unlimited files &amp; folders between your phone and computer.</p>
 
     <div id="phoneBridge" class="phone-bridge" aria-hidden="true">
       <div class="bridge-node">This Phone</div>
@@ -28,20 +28,26 @@
       <div class="section-head">
         <div>
           <p class="eyebrow">SEND TO COMPUTER</p>
-          <h2>Choose files</h2>
+          <h2>Files &amp; folders</h2>
         </div>
-        <label class="button primary file-button">
-          ＋ Select files
-          <input id="uploadInput" type="file" multiple>
-        </label>
+        <div class="copy-actions">
+          <label class="button secondary file-button">
+            ＋ Folder
+            <input id="folderInput" type="file" webkitdirectory multiple>
+          </label>
+          <label class="button primary file-button">
+            ＋ Files
+            <input id="uploadInput" type="file" multiple>
+          </label>
+        </div>
       </div>
-      <p class="muted small">Files save to the computer’s DropLink folder.</p>
+      <p class="muted small">Unlimited size with automatic resumable transfer.</p>
       <div id="uploadStatus" class="phone-list"></div>
     </section>
 
     <section class="phone-card">
       <p class="eyebrow">AVAILABLE ON COMPUTER</p>
-      <h2>Shared files</h2>
+      <h2>Shared files &amp; folders</h2>
       <div id="sharedFiles" class="phone-list">
         <span class="muted small">Loading files…</span>
       </div>
@@ -59,13 +65,13 @@
       </div>
     </section>
 
-    <footer>Connected over your local Wi-Fi</footer>
+    <footer>Connected over your encrypted local Wi-Fi</footer>
   </main>
 
   <dialog id="phoneIncomingDialog" class="transfer-dialog">
     <p class="eyebrow">INCOMING FROM COMPUTER</p>
     <h3 id="phoneIncomingName">Shared file</h3>
-    <p id="phoneIncomingDetail" class="muted">Accept and download this file?</p>
+    <p id="phoneIncomingDetail" class="muted">Accept and download this item?</p>
     <div class="dialog-actions">
       <button id="phoneDeclineTransfer" class="button secondary" type="button">Decline</button>
       <button id="phoneAcceptTransfer" class="button primary" type="button">Receive</button>

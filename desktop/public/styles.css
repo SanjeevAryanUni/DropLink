@@ -679,6 +679,42 @@ h3 {
   border-color: var(--mint);
 }
 
+.pin-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: #11161c;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pin-digits {
+  font-size: 20px;
+  letter-spacing: 0.2em;
+  color: var(--mint);
+  font-variant-numeric: tabular-nums;
+}
+
+.nearby-wrap {
+  margin-top: 12px;
+}
+
+.pin-input {
+  width: 100%;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #35414f;
+  background: #10151b;
+  color: var(--text);
+  font-size: 20px;
+  letter-spacing: 0.25em;
+  text-align: center;
+}
+
 .saved-devices {
   display: grid;
   gap: 7px;

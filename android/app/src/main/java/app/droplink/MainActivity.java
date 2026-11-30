@@ -10,9 +10,11 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -28,16 +30,19 @@ import org.json.JSONObject;
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
-import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -53,13 +58,14 @@ public class MainActivity extends Activity {
     private final ArrayDeque<Uri> outgoingFiles = new ArrayDeque<>();
     private final Map<String, View> fileRowViews = new HashMap<>();
 
-    private String baseUrl = "", key = "", hostName = "";
+    private String baseUrl = "", key = "", hostName = "", certFp = "";
     private String deviceId;
     private boolean clipboardSync = true, connected = false, busy = false, checking = false, screenActive = false;
     private boolean showingRequest = false;
     private volatile boolean sseStop = false;
     private Thread sseThread;
     private HttpURLConnection activeSseConn;
+    private LanDiscovery discovery;
 
     private TextView connection, savedDevice, transferText, stageStatus;
     private LinearLayout fileList, savedCard, transferCard;
@@ -85,6 +91,7 @@ public class MainActivity extends Activity {
             getPreferences(MODE_PRIVATE).edit().putString("device_id", deviceId).apply();
         }
         clipboardSync = getPreferences(MODE_PRIVATE).getBoolean("clipboard_sync", true);
+        discovery = new LanDiscovery(this);
         buildScreen();
 
         if (getIntent() != null && getIntent().getData() != null) {
@@ -92,10 +99,11 @@ public class MainActivity extends Activity {
         } else {
             boolean sharedFiles = queueSharedFiles(getIntent());
             hostName = getPreferences(MODE_PRIVATE).getString("host_name", "");
+            certFp = getPreferences(MODE_PRIVATE).getString("cert_fp", "");
             String saved = getPreferences(MODE_PRIVATE).getString("pair_url", "");
             if (!saved.isEmpty()) {
-                if (savedDevices().length() == 0) saveDevice(saved, Uri.parse(saved).getHost());
-                pairFromText(saved, false);
+                if (savedDevices().length() == 0) saveDevice(saved, Uri.parse(saved).getHost(), certFp);
+                pairFromText(saved, certFp, false);
             } else if (sharedFiles) {
                 scanPairingCode();
             }
@@ -142,8 +150,7 @@ public class MainActivity extends Activity {
             pause3d.setText(next ? "Resume 3D" : "Pause 3D");
         });
         stageHud.addView(pause3d, params(-2, dp(28)));
-        FrameLayout.LayoutParams hudLp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
-        stageHolder.addView(stageHud, hudLp);
+        stageHolder.addView(stageHud, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         LinearLayout.LayoutParams stageLp = params(-1, dp(164));
         stageLp.topMargin = dp(12);
@@ -156,7 +163,7 @@ public class MainActivity extends Activity {
         CardAnimator.styleSurface(savedCard, 0xff1b2329, 0xff28333c, 14, 2);
         TextView deviceIcon = text("⌂", 21, 0xff82e3be);
         savedCard.addView(deviceIcon, params(dp(30), -2));
-        savedDevice = text("Saved computer\nScan a QR code to pair", 13, 0xffedf3f4);
+        savedDevice = text("Saved computer\nScan QR or enter 6-digit code", 13, 0xffedf3f4);
         savedDevice.setPadding(dp(8), 0, 0, 0);
         savedCard.addView(savedDevice, new LinearLayout.LayoutParams(0, -2, 1));
         Button menu = quietButton("⋯");
@@ -167,7 +174,7 @@ public class MainActivity extends Activity {
         savedLp.topMargin = dp(12);
         root.addView(savedCard, savedLp);
 
-        // Actions
+        // Actions: Send + QR + 6-digit PIN
         LinearLayout actionRow = new LinearLayout(this);
         Button send = button("Send files");
         send.setTextSize(15);
@@ -176,12 +183,18 @@ public class MainActivity extends Activity {
             else if (!connected) toast("Waiting for the saved computer to reconnect");
             else pickFiles();
         });
-        Button add = quietButton("＋ Pair");
-        add.setOnClickListener(v -> scanPairingCode());
-        LinearLayout.LayoutParams sendLp = new LinearLayout.LayoutParams(0, dp(48), 1.6f);
-        sendLp.rightMargin = dp(8);
+        Button scanBtn = quietButton("QR");
+        scanBtn.setOnClickListener(v -> scanPairingCode());
+        Button pinBtn = quietButton("PIN");
+        pinBtn.setOnClickListener(v -> showPinPairDialog());
+
+        LinearLayout.LayoutParams sendLp = new LinearLayout.LayoutParams(0, dp(48), 1.5f);
+        sendLp.rightMargin = dp(6);
+        LinearLayout.LayoutParams qrLp = new LinearLayout.LayoutParams(0, dp(48), 0.7f);
+        qrLp.rightMargin = dp(6);
         actionRow.addView(send, sendLp);
-        actionRow.addView(add, new LinearLayout.LayoutParams(0, dp(48), 0.9f));
+        actionRow.addView(scanBtn, qrLp);
+        actionRow.addView(pinBtn, new LinearLayout.LayoutParams(0, dp(48), 0.7f));
         LinearLayout.LayoutParams rowLp = params(-1, -2);
         rowLp.topMargin = dp(10);
         root.addView(actionRow, rowLp);
@@ -215,7 +228,7 @@ public class MainActivity extends Activity {
         scroll.addView(fileList);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        TextView footer = text("Both devices must be on the same Wi-Fi", 11, 0xff718087);
+        TextView footer = text("Pinned TLS · Unlimited resumable Wi-Fi transfers", 11, 0xff718087);
         footer.setGravity(Gravity.CENTER);
         footer.setPadding(0, dp(8), 0, 0);
         root.addView(footer);
@@ -233,13 +246,114 @@ public class MainActivity extends Activity {
             } else {
                 stopSse();
                 removeSavedDevice();
-                baseUrl = ""; key = ""; hostName = ""; connected = false;
+                baseUrl = ""; key = ""; hostName = ""; certFp = ""; connected = false;
                 stage3d.setConnected(false);
-                savedDevice.setText("Saved computer\nScan a QR code to pair");
+                savedDevice.setText("Saved computer\nScan QR or enter 6-digit code");
                 connection.setText("Offline");
                 toast("Saved computer forgotten");
             }
         }).show();
+    }
+
+    private void showPinPairDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(14), dp(18), dp(8));
+
+        TextView foundLabel = text("Nearby computers on Wi-Fi:", 12, 0xff82e3be);
+        box.addView(foundLabel);
+
+        LinearLayout foundList = new LinearLayout(this);
+        foundList.setOrientation(LinearLayout.VERTICAL);
+        box.addView(foundList);
+
+        EditText hostField = new EditText(this);
+        hostField.setHint("Computer IP:port (e.g. 192.168.1.10:47831)");
+        hostField.setSingleLine(true);
+        box.addView(hostField);
+
+        EditText pinField = new EditText(this);
+        pinField.setHint("6-digit pairing code");
+        pinField.setInputType(InputType.TYPE_CLASS_NUMBER);
+        pinField.setSingleLine(true);
+        box.addView(pinField);
+
+        final LanDiscovery.DiscoveredHost[] selectedHost = {null};
+
+        Runnable renderDiscovered = () -> {
+            foundList.removeAllViews();
+            List<LanDiscovery.DiscoveredHost> hosts = discovery.snapshot();
+            if (hosts.isEmpty()) {
+                foundList.addView(text("Listening for computers… or enter IP manually below.", 11, 0xff91a0a8));
+                return;
+            }
+            for (LanDiscovery.DiscoveredHost h : hosts) {
+                Button pick = quietButton(h.host + " (" + h.address + ":" + h.port + ")");
+                pick.setOnClickListener(v -> {
+                    selectedHost[0] = h;
+                    hostField.setText(h.address + ":" + h.port);
+                    pinField.requestFocus();
+                });
+                LinearLayout.LayoutParams lp = params(-1, -2);
+                lp.topMargin = dp(4);
+                foundList.addView(pick, lp);
+            }
+        };
+        renderDiscovered.run();
+        discovery.start(hosts -> runOnUiThread(renderDiscovered));
+
+        new AlertDialog.Builder(this)
+                .setTitle("Pair with 6-digit code")
+                .setView(box)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Connect", (d, w) -> {
+                    String addrInput = hostField.getText().toString().trim();
+                    String pin = pinField.getText().toString().trim();
+                    if (addrInput.isEmpty() || pin.length() != 6) {
+                        toast("Enter computer address and 6-digit code");
+                        return;
+                    }
+                    io.execute(() -> pairByPin(addrInput, pin, selectedHost[0]));
+                })
+                .show();
+    }
+
+    private void pairByPin(String addrInput, String pin, LanDiscovery.DiscoveredHost discovered) {
+        try {
+            String proto = (discovered == null || discovered.tls) ? "https" : "http";
+            String fp = discovered != null ? discovered.fp : "";
+            String authority = addrInput.contains(":") ? addrInput : addrInput + ":47831";
+            String targetBase = proto + "://" + authority;
+
+            HttpURLConnection c = TlsPinning.openConnection(targetBase + "/api/pair/pin", fp);
+            c.setConnectTimeout(4500);
+            c.setReadTimeout(10000);
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json");
+            JSONObject body = new JSONObject();
+            body.put("code", pin);
+            body.put("deviceId", deviceId);
+            body.put("deviceName", Build.MANUFACTURER + " " + Build.MODEL);
+            body.put("kind", "android");
+            c.getOutputStream().write(body.toString().getBytes(StandardCharsets.UTF_8));
+
+            int status = c.getResponseCode();
+            if (status >= 400) throw serverError(c, status);
+            String respText;
+            try (InputStream in = c.getInputStream(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                copy(in, out);
+                respText = out.toString(StandardCharsets.UTF_8);
+            }
+            c.disconnect();
+
+            JSONObject res = new JSONObject(respText);
+            String url = res.getString("url");
+            String finalFp = res.optString("fp", fp);
+            runOnUiThread(() -> pairFromText(url, finalFp, true));
+        } catch (Exception e) {
+            toast("PIN pairing failed: " + e.getMessage());
+        }
     }
 
     private void handleIntent(Intent intent) {
@@ -247,9 +361,11 @@ public class MainActivity extends Activity {
         if (uri == null) return;
         if ("droplink".equals(uri.getScheme())) {
             String link = uri.getQueryParameter("url");
-            if (link != null) pairFromText(link, true);
+            String fp = uri.getQueryParameter("fp");
+            if (link != null) pairFromText(link, fp == null ? "" : fp, true);
         } else if (uri.getQueryParameter("key") != null) {
-            pairFromText(uri.toString(), true);
+            String fp = uri.getQueryParameter("fp");
+            pairFromText(uri.toString(), fp == null ? "" : fp, true);
         }
     }
 
@@ -290,31 +406,34 @@ public class MainActivity extends Activity {
         GmsBarcodeScanning.getClient(this).startScan()
                 .addOnSuccessListener(barcode -> { if (barcode.getRawValue() != null) handlePairingValue(barcode.getRawValue()); })
                 .addOnCanceledListener(() -> {})
-                .addOnFailureListener(error -> toast("Could not open the QR scanner. Try again."));
+                .addOnFailureListener(error -> toast("Could not open the QR scanner. Try PIN pairing."));
     }
 
     private void handlePairingValue(String value) {
         Uri scanned = Uri.parse(value);
         if ("droplink".equals(scanned.getScheme())) {
             String link = scanned.getQueryParameter("url");
-            if (link != null) pairFromText(link, true);
+            String fp = scanned.getQueryParameter("fp");
+            if (link != null) pairFromText(link, fp == null ? "" : fp, true);
         } else {
-            pairFromText(value, true);
+            String fp = scanned.getQueryParameter("fp");
+            pairFromText(value, fp == null ? "" : fp, true);
         }
     }
 
-    private void pairFromText(String raw, boolean remember) {
+    private void pairFromText(String raw, String fingerprint, boolean remember) {
         try {
             Uri uri = Uri.parse(raw.trim());
             if (!"http".equals(uri.getScheme()) && !"https".equals(uri.getScheme())) throw new IllegalArgumentException();
             key = uri.getQueryParameter("key");
             if (key == null || key.length() < 20) throw new IllegalArgumentException();
             baseUrl = uri.getScheme() + "://" + uri.getAuthority();
+            certFp = fingerprint == null ? "" : fingerprint;
             if (remember) {
                 hostName = "";
-                saveDevice(uri.toString(), uri.getHost());
+                saveDevice(uri.toString(), uri.getHost(), certFp);
                 stage3d.triggerPairSuccess();
-                CardAnimator.animatePairFlip(savedCard, () -> savedDevice.setText("Pairing…\nConnecting over Wi-Fi"));
+                CardAnimator.animatePairFlip(savedCard, () -> savedDevice.setText("Pairing…\nConnecting securely"));
             } else {
                 savedDevice.setText((hostName.isEmpty() ? "Saved computer" : hostName) + "\nConnecting…");
             }
@@ -331,19 +450,25 @@ public class MainActivity extends Activity {
         catch (Exception e) { return new JSONArray(); }
     }
 
-    private void saveDevice(String url, String name) {
+    private void saveDevice(String url, String name, String fp) {
         JSONArray old = savedDevices(), next = new JSONArray();
         for (int i = 0; i < old.length(); i++) {
             JSONObject item = old.optJSONObject(i);
             if (item != null && !url.equals(item.optString("url"))) next.put(item);
         }
         JSONObject item = new JSONObject();
-        try { item.put("url", url); item.put("name", name); item.put("host", hostName); } catch (Exception ignored) {}
+        try {
+            item.put("url", url);
+            item.put("name", name);
+            item.put("host", hostName);
+            item.put("fp", fp == null ? "" : fp);
+        } catch (Exception ignored) {}
         next.put(item);
         getPreferences(MODE_PRIVATE).edit()
                 .putString("saved_devices", next.toString())
                 .putString("pair_url", url)
                 .putString("host_name", hostName)
+                .putString("cert_fp", fp == null ? "" : fp)
                 .apply();
     }
 
@@ -359,9 +484,12 @@ public class MainActivity extends Activity {
             JSONObject item = devices.optJSONObject(which);
             if (item == null) return;
             hostName = item.optString("host", "");
-            saveDevice(item.optString("url"), item.optString("name"));
-            pairFromText(item.optString("url"), false);
-        }).setNeutralButton("Pair new", (dialog, which) -> scanPairingCode()).show();
+            String fp = item.optString("fp", "");
+            saveDevice(item.optString("url"), item.optString("name"), fp);
+            pairFromText(item.optString("url"), fp, false);
+        }).setNeutralButton("Pair new (QR)", (dialog, which) -> scanPairingCode())
+          .setNegativeButton("PIN Code", (dialog, which) -> showPinPairDialog())
+          .show();
     }
 
     private void removeSavedDevice() {
@@ -373,10 +501,12 @@ public class MainActivity extends Activity {
         }
         android.content.SharedPreferences.Editor editor = getPreferences(MODE_PRIVATE).edit()
                 .putString("saved_devices", next.toString())
-                .remove("pair_url").remove("host_name").remove("registered_url").remove("clipboard_pair_url");
+                .remove("pair_url").remove("host_name").remove("cert_fp").remove("registered_url").remove("clipboard_pair_url");
         if (next.length() > 0) {
             JSONObject item = next.optJSONObject(next.length() - 1);
-            editor.putString("pair_url", item.optString("url")).putString("host_name", item.optString("host"));
+            editor.putString("pair_url", item.optString("url"))
+                  .putString("host_name", item.optString("host"))
+                  .putString("cert_fp", item.optString("fp", ""));
         }
         editor.apply();
     }
@@ -502,7 +632,7 @@ public class MainActivity extends Activity {
                 JSONObject paired = request("POST", "/api/device", registration);
                 hostName = paired.optString("host", hostName);
                 getPreferences(MODE_PRIVATE).edit().putString("registered_url", baseUrl).apply();
-                saveDevice(baseUrl + "/?key=" + key, hostName);
+                saveDevice(baseUrl + "/?key=" + key, hostName, certFp);
             }
             if (info.optBoolean("clipboardSyncEnabled")) syncClipboard();
             JSONArray files = info.optJSONArray("files");
@@ -510,7 +640,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 connected = true;
                 stage3d.setConnected(true);
-                connection.setText("● Connected");
+                connection.setText(baseUrl.startsWith("https://") ? "● TLS Live" : "● Connected");
                 stageStatus.setText("3D Link Live · " + (hostName.isEmpty() ? "Paired" : hostName));
                 savedDevice.setText((hostName.isEmpty() ? "Saved computer" : hostName) + "\nSaved device · Connected");
                 if (files != null) reconcileFileViews(files);
@@ -545,13 +675,14 @@ public class MainActivity extends Activity {
             String localHost = hostName.endsWith(".local") ? hostName : hostName + ".local";
             if (!baseUrl.contains(localHost)) {
                 Uri cur = Uri.parse(baseUrl);
+                String scheme = cur.getScheme() == null ? "https" : cur.getScheme();
                 int port = cur.getPort() > 0 ? cur.getPort() : 47831;
-                String fallback = "http://" + localHost + ":" + port;
+                String fallback = scheme + "://" + localHost + ":" + port;
                 String prevBase = baseUrl;
                 try {
                     baseUrl = fallback;
                     JSONObject info = request("GET", "/api/info", null);
-                    saveDevice(fallback + "/?key=" + key, hostName);
+                    saveDevice(fallback + "/?key=" + key, hostName, certFp);
                     applySnapshot(info);
                     return;
                 } catch (Exception ignored) {
@@ -568,10 +699,6 @@ public class MainActivity extends Activity {
         });
     }
 
-    /**
-     * Reconciles shared file rows by ID without wiping existing Views, preventing 1.8s flicker
-     * and preserving smooth staggered 3D card-entry animations.
-     */
     private void reconcileFileViews(JSONArray files) {
         Set<String> keepIds = new HashSet<>();
         for (int i = 0; i < files.length(); i++) {
@@ -591,7 +718,6 @@ public class MainActivity extends Activity {
             }
         }
 
-        // Remove empty placeholder or deleted files
         for (int i = fileList.getChildCount() - 1; i >= 0; i--) {
             View child = fileList.getChildAt(i);
             Object tag = child.getTag();
@@ -602,7 +728,7 @@ public class MainActivity extends Activity {
         }
 
         if (keepIds.isEmpty() && fileList.getChildCount() == 0) {
-            TextView empty = text("Files shared from your computer will show up here.", 12, 0xff88959c);
+            TextView empty = text("Files and folders shared from your computer appear here.", 12, 0xff88959c);
             empty.setPadding(dp(2), dp(10), 0, dp(10));
             fileList.addView(empty);
         }
@@ -615,10 +741,16 @@ public class MainActivity extends Activity {
         row.setPadding(dp(12), dp(10), dp(10), dp(10));
         CardAnimator.styleSurface(row, 0xff1b2329, 0xff28323b, 12, 2);
 
+        boolean isFolder = "folder".equals(item.optString("kind"));
+        String title = isFolder ? "📁 " + item.optString("rawName", item.optString("name")) : item.optString("name");
+        String subtitle = isFolder
+                ? "Folder (" + item.optInt("fileCount", 0) + " files) · " + readable(item.optLong("size"))
+                : readable(item.optLong("size"));
+
         LinearLayout textBox = new LinearLayout(this);
         textBox.setOrientation(LinearLayout.VERTICAL);
-        TextView name = text(item.optString("name"), 13, 0xffedf3f4);
-        TextView size = text(readable(item.optLong("size")), 11, 0xff94a1a8);
+        TextView name = text(title, 13, 0xffedf3f4);
+        TextView size = text(subtitle, 11, 0xff94a1a8);
         textBox.addView(name);
         textBox.addView(size);
         row.addView(textBox, new LinearLayout.LayoutParams(0, -2, 1));
@@ -649,10 +781,10 @@ public class MainActivity extends Activity {
                         JSONObject decision = new JSONObject();
                         decision.put("action", "accepted");
                         request("POST", "/api/requests/" + request.getString("id") + "/decision", decision);
-                        download(request.getString("id"), item.optString("name"), item.optLong("size"));
+                        download(request.getString("id"), item.optString("name"), item.optLong("size"), "folder".equals(item.optString("kind")));
                     } catch (Exception e) {
                         stage3d.triggerError();
-                        setTransfer("Could not receive file · " + e.getMessage(), 0, false);
+                        setTransfer("Could not receive · " + e.getMessage(), 0, false);
                     }
                 }),
                 null
@@ -697,7 +829,7 @@ public class MainActivity extends Activity {
                 body.put("action", accept ? "accepted" : "declined");
                 request("POST", "/api/requests/" + id + "/decision", body);
                 if (accept) {
-                    download(id, name, size);
+                    download(id, name, size, name.endsWith(".zip"));
                 } else {
                     showingRequest = false;
                     stage3d.triggerError();
@@ -755,23 +887,37 @@ public class MainActivity extends Activity {
                     throw new java.io.IOException("Transfer is no longer available.");
                 }
 
-                HttpURLConnection c = open("/api/upload");
-                c.setReadTimeout(0);
-                c.setRequestMethod("POST");
-                c.setDoOutput(true);
-                c.setRequestProperty("X-Transfer-Id", id);
-                if (total >= 0) c.setFixedLengthStreamingMode(total);
-                else c.setChunkedStreamingMode(65536);
-                c.setRequestProperty("X-File-Name", URLEncoder.encode(name, "UTF-8").replace("+", "%20"));
+                long offset = 0;
+                for (int attempt = 0; attempt < 4; attempt++) {
+                    try {
+                        HttpURLConnection c = open("/api/upload");
+                        c.setReadTimeout(0);
+                        c.setRequestMethod("POST");
+                        c.setDoOutput(true);
+                        c.setRequestProperty("X-Transfer-Id", id);
+                        c.setRequestProperty("X-Upload-Offset", String.valueOf(offset));
+                        if (total >= 0) c.setFixedLengthStreamingMode(total - offset);
+                        else c.setChunkedStreamingMode(65536);
+                        c.setRequestProperty("X-File-Name", URLEncoder.encode(name, "UTF-8").replace("+", "%20"));
 
-                try (InputStream in = getContentResolver().openInputStream(uri); java.io.OutputStream out = c.getOutputStream()) {
-                    if (in == null) throw new java.io.IOException("Could not open this file.");
-                    copyProgress(in, out, total, fileName, true);
+                        try (InputStream in = getContentResolver().openInputStream(uri); java.io.OutputStream out = c.getOutputStream()) {
+                            if (in == null) throw new java.io.IOException("Could not open this file.");
+                            skipFully(in, offset);
+                            copyProgress(in, out, offset, total, fileName, true);
+                        }
+
+                        int code = c.getResponseCode();
+                        if (code < 200 || code >= 300) throw serverError(c, code);
+                        c.disconnect();
+                        break;
+                    } catch (java.io.IOException ioEx) {
+                        if (attempt == 3) throw ioEx;
+                        setTransfer("Resuming upload · " + fileName, 0, true);
+                        Thread.sleep(900);
+                        offset = queryUploadOffset(id);
+                    }
                 }
 
-                int code = c.getResponseCode();
-                if (code < 200 || code >= 300) throw serverError(c, code);
-                c.disconnect();
                 stage3d.triggerComplete(true);
                 setTransfer("Sent · " + fileName, 1000, true);
                 refresh();
@@ -786,30 +932,90 @@ public class MainActivity extends Activity {
         });
     }
 
+    private long queryUploadOffset(String transferId) throws Exception {
+        HttpURLConnection head = open("/api/upload?transferId=" + URLEncoder.encode(transferId, "UTF-8"));
+        head.setRequestMethod("HEAD");
+        int code = head.getResponseCode();
+        long offset = 0;
+        if (code == 200) {
+            String hdr = head.getHeaderField("X-Upload-Offset");
+            if (hdr != null) offset = Long.parseLong(hdr.trim());
+        }
+        head.disconnect();
+        return Math.max(0, offset);
+    }
+
+    private void skipFully(InputStream in, long toSkip) throws java.io.IOException {
+        long remaining = toSkip;
+        byte[] discard = new byte[8192];
+        while (remaining > 0) {
+            long skipped = in.skip(remaining);
+            if (skipped > 0) {
+                remaining -= skipped;
+            } else {
+                int r = in.read(discard, 0, (int) Math.min(discard.length, remaining));
+                if (r < 0) throw new java.io.EOFException("File shrank before resume offset.");
+                remaining -= r;
+            }
+        }
+    }
+
     private void sendNextFile() {
         if (busy || !connected || outgoingFiles.isEmpty()) return;
         upload(outgoingFiles.poll());
     }
 
-    private void download(String id, String name, long expectedSize) {
+    private void download(String id, String name, long expectedSize, boolean isStreamedArchive) {
         if (busy) return;
         busy = true;
+        File partFile = new File(getCacheDir(), "dl-" + id + ".part");
         try {
-            HttpURLConnection c = open("/api/requests/" + id + "/file");
-            c.setReadTimeout(0);
-            int code = c.getResponseCode();
-            if (code != 200) throw serverError(c, code);
-            android.content.ContentValues values = new android.content.ContentValues();
-            values.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
-            values.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream");
-            Uri destination = getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-            if (destination == null) throw new java.io.IOException("Could not save to Downloads.");
-            long total = c.getContentLengthLong() > 0 ? c.getContentLengthLong() : expectedSize;
-            try (InputStream in = new BufferedInputStream(c.getInputStream()); java.io.OutputStream out = getContentResolver().openOutputStream(destination)) {
-                if (out == null) throw new java.io.IOException("Could not open Downloads.");
-                copyProgress(in, out, total, name, false);
+            long total = expectedSize;
+            if (isStreamedArchive) {
+                // Chunked streaming ZIP download directly into MediaStore
+                HttpURLConnection c = open("/api/requests/" + id + "/file");
+                c.setReadTimeout(0);
+                int code = c.getResponseCode();
+                if (code != 200) throw serverError(c, code);
+                Uri dest = insertDownload(name);
+                try (InputStream in = new BufferedInputStream(c.getInputStream()); java.io.OutputStream out = getContentResolver().openOutputStream(dest)) {
+                    if (out == null) throw new java.io.IOException("Could not open Downloads.");
+                    copyProgress(in, out, 0, total, name, false);
+                }
+                c.disconnect();
+            } else {
+                // Resumable staged file download with Range resume retries
+                long downloaded = partFile.exists() ? partFile.length() : 0;
+                for (int attempt = 0; attempt < 4; attempt++) {
+                    try {
+                        HttpURLConnection c = open("/api/requests/" + id + "/file");
+                        c.setReadTimeout(0);
+                        if (downloaded > 0) c.setRequestProperty("Range", "bytes=" + downloaded + "-");
+                        int code = c.getResponseCode();
+                        if (code != 200 && code != 206) throw serverError(c, code);
+                        if (code == 200) {
+                            downloaded = 0;
+                            if (c.getContentLengthLong() > 0) total = c.getContentLengthLong();
+                        }
+                        try (InputStream in = new BufferedInputStream(c.getInputStream());
+                             FileOutputStream fos = new FileOutputStream(partFile, downloaded > 0)) {
+                            copyProgress(in, fos, downloaded, total, name, false);
+                        }
+                        c.disconnect();
+                        break;
+                    } catch (java.io.IOException ioEx) {
+                        downloaded = partFile.exists() ? partFile.length() : 0;
+                        if (attempt == 3) throw ioEx;
+                        setTransfer("Resuming download · " + name, 0, true);
+                        Thread.sleep(900);
+                    }
+                }
+                Uri dest = insertDownload(name);
+                try (InputStream in = new FileInputStream(partFile); java.io.OutputStream out = getContentResolver().openOutputStream(dest)) {
+                    if (out == null) throw new java.io.IOException("Could not open Downloads.");
+                    copy(in, out);
+                }
             }
-            c.disconnect();
             stage3d.triggerComplete(false);
             setTransfer("Received · " + name, 1000, true);
             toast("Saved to Downloads");
@@ -818,16 +1024,27 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> CardAnimator.animateErrorRecoil(transferCard));
             setTransfer("Receive failed · " + e.getMessage(), 0, false);
         } finally {
+            if (partFile.exists()) //noinspection ResultOfMethodCallIgnored
+                partFile.delete();
             busy = false;
             showingRequest = false;
             promptNext();
         }
     }
 
-    private void copyProgress(InputStream in, java.io.OutputStream out, long total, String name, boolean isUpload) throws java.io.IOException {
+    private Uri insertDownload(String name) throws java.io.IOException {
+        android.content.ContentValues values = new android.content.ContentValues();
+        values.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
+        values.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, name.endsWith(".zip") ? "application/zip" : "application/octet-stream");
+        Uri destination = getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+        if (destination == null) throw new java.io.IOException("Could not save to Downloads.");
+        return destination;
+    }
+
+    private void copyProgress(InputStream in, java.io.OutputStream out, long baseOffset, long total, String name, boolean isUpload) throws java.io.IOException {
         byte[] buffer = new byte[65536];
         int count;
-        long bytes = 0, previousBytes = 0, started = System.currentTimeMillis(), sampleTime = started;
+        long bytes = baseOffset, previousBytes = baseOffset, started = System.currentTimeMillis(), sampleTime = started;
         setTransfer("Starting · " + name, 0, true);
         while ((count = in.read(buffer)) != -1) {
             out.write(buffer, 0, count);
@@ -847,7 +1064,7 @@ public class MainActivity extends Activity {
         }
         out.flush();
         long duration = Math.max(1, System.currentTimeMillis() - started);
-        long average = bytes * 1000 / duration;
+        long average = Math.max(0, bytes - baseOffset) * 1000 / duration;
         setTransfer("Complete · " + name + " · " + readable(average) + "/s", 1000, true);
     }
 
@@ -927,7 +1144,7 @@ public class MainActivity extends Activity {
     }
 
     private HttpURLConnection open(String route) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL(baseUrl + route).openConnection();
+        HttpURLConnection c = TlsPinning.openConnection(baseUrl + route, certFp);
         c.setConnectTimeout(4500);
         c.setReadTimeout(20000);
         c.setRequestProperty("Authorization", "Bearer " + key);
@@ -968,6 +1185,7 @@ public class MainActivity extends Activity {
     @Override protected void onPause() {
         screenActive = false;
         stage3d.onPause();
+        discovery.stop();
         stopSse();
         handler.removeCallbacks(pollFallback);
         super.onPause();
@@ -984,6 +1202,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        discovery.stop();
         stopSse();
         handler.removeCallbacksAndMessages(null);
         io.shutdownNow();
